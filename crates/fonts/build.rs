@@ -1,8 +1,9 @@
 //! Optional craft-fonts build input (https://github.com/storytold/craft-fonts, recipe from its
 //! `docs/integration.md`). With `CRAFT_FONTS_DIR=<checkout>` the fonts in its
 //! `fonts/manifest.txt` are embedded as `CRAFT_FONTS`; unset, `CRAFT_FONTS` is empty. Web
-//! (wasm32) builds embed only the Georgian interface face (about 230 KB), to stay within the web
-//! size budget; the Japanese one is 4.7 MB. With `CRAFT_FONTS_REQUIRED` (releases), a native
+//! (wasm32) builds embed the small Arabic/Georgian interface faces and BIZ UDPGothic Regular
+//! (about 5 MB) for the CJK interface, and drop the other CJK faces to stay within the web size
+//! budget. With `CRAFT_FONTS_REQUIRED` (releases), a native
 //! build also fails when the checkout has no font for a CJK interface language (Japanese,
 //! Simplified Chinese), as an outdated pin once did (#241). It only reads the local checkout: no
 //! network.
@@ -56,9 +57,13 @@ fn craft_fonts(dir: &std::path::Path) -> Result<(String, Vec<String>), String> {
         let [family, style, file, scripts, ..] = f.as_slice() else {
             return Err(format!("malformed manifest line: {line}"));
         };
-        // Arabic interface faces are small, so the web build keeps them too.
+        // The web build keeps the small Arabic/Georgian interface faces plus the one CJK
+        // interface face: a browser has no system fonts, so without it a Chinese or Japanese
+        // interface draws boxes. BIZ UDPGothic Regular is the smallest face that covers the CJK
+        // interface catalogs (~5 MB); the rest of the CJK families stay native-only.
         let small_ui_face = scripts.split(',').any(|s| matches!(s.trim(), "Arab" | "Geor"));
-        if wasm && !small_ui_face {
+        let cjk_ui_face = *family == "BIZ UDPGothic" && *style == "Regular";
+        if wasm && !small_ui_face && !cjk_ui_face {
             continue;
         }
         let path = dir.join(file).canonicalize().map_err(|e| format!("{file}: {e}"))?;

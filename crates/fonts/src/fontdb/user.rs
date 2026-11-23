@@ -501,8 +501,13 @@ impl FontDb {
         let mut new = Vec::new();
         for f in found {
             let label = format!("{} {}", f.family, f.style);
-            let face = make_face(FontBytes::Owned(data.clone()), f.index, f.family, f.style, f.legacy, f.coords)
+            let mut face = make_face(FontBytes::Owned(data.clone()), f.index, f.family, f.style, f.legacy, f.coords)
                 .ok_or_else(|| UserFontError::Unusable(format!("{label} doesn't parse")))?;
+            // The family's names in other languages (宋体 for SimSun), as the bundled and system
+            // paths keep them (#505): without this a Word document asking for 宋体 by that name
+            // reported the font missing and drew its text through the substitute, even though the
+            // very same font was installed.
+            face.local_names = f.local;
             if face.skrifa().is_none_or(|s| s.charmap().mappings().next().is_none()) {
                 return Err(UserFontError::Unusable(format!("{label} maps no characters")));
             }

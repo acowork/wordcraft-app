@@ -643,6 +643,20 @@ fn with_family_names(file: &str, names: &[(u16, &str)]) -> Vec<u8> {
 }
 
 #[test]
+fn an_added_font_keeps_its_localized_names() {
+    // A font the user adds answers to the names in its own `name` table: a Word document asks
+    // for 宋体 (not SimSun), so dropping them reported the font missing and drew its text through
+    // the substitute while the very same font was installed.
+    let dir = font_dir("added-localized");
+    let db = FontDb::with_font_dirs(vec![dir]);
+    let song = with_family_names("SourceSans3-Regular.ttf", &[(0x0409, "Songti Test"), (0x0804, "测试宋体")]);
+    let r = db.install_font("song.ttf", &song).unwrap();
+    assert_eq!(r.font.faces.len(), 1);
+    assert!(db.has_family("测试宋体"));
+    assert_eq!(db.face("测试宋体", "Regular").family, "Songti Test");
+}
+
+#[test]
 fn chinese_fonts_are_listed_by_their_chinese_names_in_a_chinese_interface() {
     // #505: the font list showed fonts only by their English names (SimSun, never 宋体). Here a
     // Chinese font is the second face of a collection, as in simsun.ttc and msyh.ttc.

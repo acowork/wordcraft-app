@@ -1,3 +1,5 @@
+> **ACowork hosted adaptation.** This fork packages WordCraft so ACowork can install it as a hosted app. Public name: **WordCraft (ACowork)**. It is based on WordCraft by the ArtCraft team and is **not** an ArtCraft product. Hosted-app notes: [ACOWORK.md](ACOWORK.md). Upstream: [storytold/wordcraft](https://github.com/storytold/wordcraft).
+
 <p align="center">
   <a href="https://getartcraft.com/">
     <picture>

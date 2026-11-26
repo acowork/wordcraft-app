@@ -54,6 +54,25 @@ if [[ -n "$WEB_ARCHIVE" ]]; then
   rm -rf "$tmp"
 elif [[ "$WITH_WEB_UI" == "1" ]]; then
   echo "Building wordcraft-web via trunk..."
+  # The web build embeds its translations and its Chinese interface face from local checkouts; a
+  # package built without them has no catalogs at all, and its only CJK face is the Japanese one,
+  # which lacks a quarter of the simplified hanzi the interface renders.
+  : "${CRAFT_I18N_DIR:?WITH_WEB_UI needs CRAFT_I18N_DIR (a craft-i18n checkout): a package without the catalogs cannot change language}"
+  : "${CRAFT_FONTS_DIR:?WITH_WEB_UI needs CRAFT_FONTS_DIR (a craft-fonts checkout): the web build's CJK face comes from it}"
+  pinned="$(cat "$ROOT/craft-i18n.rev" 2>/dev/null | tr -d '[:space:]')"
+  actual="$(git -C "$CRAFT_I18N_DIR" rev-parse HEAD 2>/dev/null || true)"
+  if [[ -n "$actual" && -n "$pinned" && "$actual" != "$pinned" ]]; then
+    echo "warning: craft-i18n at ${actual:0:8}, this app pins ${pinned:0:8}; checkout the pinned rev for a reproducible package" >&2
+  fi
+  export CRAFT_I18N_DIR CRAFT_FONTS_DIR
+  # The CJK interface faces, cut to the characters the catalogs actually render: ~0.8 MB instead
+  # of the 13 MB Chinese face the web build drops, and the Korean face it never had.
+  # See packaging/acowork/subset-ui-font.py.
+  font_out="$ROOT/dist/fonts"
+  python3 "$(dirname "$0")/subset-ui-font.py" --fonts-dir "$CRAFT_FONTS_DIR" --i18n-dir "$CRAFT_I18N_DIR" --out-dir "$font_out"
+  WORDCRAFT_UI_HANS_SUBSET="$font_out/wordcraft-ui-hans.ttf"
+  WORDCRAFT_UI_KORE_SUBSET="$font_out/wordcraft-ui-kore.ttf"
+  export WORDCRAFT_UI_HANS_SUBSET WORDCRAFT_UI_KORE_SUBSET
   (cd "$ROOT/apps/wordcraft-web" && trunk build --release)
   cp -R "$ROOT/dist/web/." "$OUT_DIR/ui/"
 else

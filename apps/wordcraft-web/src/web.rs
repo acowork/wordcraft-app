@@ -33,6 +33,13 @@ pub fn start() {
         // own stays the normal app with downloads. `data-host="page"` on the canvas opts a page
         // in instead: it runs WordCraft in its own document and talks over DOM `CustomEvent`s
         // on the canvas (`host`). The host guards leaving the page, so this one doesn't.
+        // The host page's own interface language, `?lang=zh-CN`. An embedded host (ACowork) knows
+        // the language the user chose for its window; the browser's preferred language is the
+        // browser's, so without this the app opens in a different language than the UI around it.
+        // Read here, before the app is built: the startup language is decided once.
+        if let Some(lang) = query_param("lang") {
+            wordcraft_ui_egui::i18n::set_host_language(&lang);
+        }
         let bridge = crate::host::Bridge::detect(&canvas);
         let app_bridge = bridge.clone();
         let dirty = Rc::new(Cell::new(false));

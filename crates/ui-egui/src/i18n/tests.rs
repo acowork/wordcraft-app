@@ -1384,3 +1384,17 @@ fn diagram_tab_display_keeps_the_legacy_identity() {
     assert_eq!(location("SmartArt Design › Diagram Styles"), "Diagram-FX › Styles-FX");
     set_current(Lang::EN);
 }
+
+/// An embedded host passes its own interface language (`?lang=`), which is not the browser's:
+/// ACowork in a Chinese UI on a German Windows machine must open WordCraft in Chinese, and the
+/// developer's `WORDCRAFT_LANGUAGE` still wins over both.
+#[test]
+fn the_host_language_beats_the_browser_and_loses_to_the_override() {
+    needs_catalogs!();
+    let browser = ["de-DE".to_string()];
+    assert_eq!(resolve_lang(None, None, &browser), lang("de"), "no host: the browser decides");
+    assert_eq!(resolve_lang(None, Some("zh-CN"), &browser), lang("zh-hans"), "a host tag is resolved like any locale");
+    assert_eq!(resolve_lang(None, Some("zh-TW"), &browser), lang("zh-hant"));
+    assert_eq!(resolve_lang(None, Some("qaa-QM"), &browser), lang("de"), "a language the host has that we lack falls through");
+    assert_eq!(resolve_lang(Some("ja"), Some("zh-CN"), &browser), lang("ja"), "the explicit override wins");
+}

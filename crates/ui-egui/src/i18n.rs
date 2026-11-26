@@ -316,13 +316,45 @@ pub fn system_lang() -> Lang {
 }
 
 fn detect_system_lang() -> Lang {
-    // An explicit override, then the platform's preferred UI languages (Windows display language,
-    // macOS preferred languages, `LC_ALL`/`LC_MESSAGES`/`LANG` on Unix, the browser on the web).
-    if let Some(l) = std::env::var("WORDCRAFT_LANGUAGE").ok().and_then(|v| lang_from_tag(&v)) {
+    let tags: Vec<String> = sys_locale::get_locales().take(16).collect();
+    resolve_lang(std::env::var("WORDCRAFT_LANGUAGE").ok().as_deref(), host_language(), &tags)
+}
+
+/// Which language to start in, given the three sources in precedence order: a developer's
+/// `WORDCRAFT_LANGUAGE`, the embedding page's [`set_host_language`], then the platform's preferred
+/// UI languages (Windows display language, macOS preferred languages, `LC_ALL`/`LC_MESSAGES`/`LANG`
+/// on Unix, the browser's own when nothing hosts the page). English when none of them is a
+/// language WordCraft has a catalog for.
+fn resolve_lang(env: Option<&str>, host: Option<&str>, tags: &[String]) -> Lang {
+    if let Some(l) = env.and_then(lang_from_tag) {
         return l;
     }
-    let tags: Vec<String> = sys_locale::get_locales().take(16).collect();
+    // The host's interface language beats the browser's: a page that embeds WordCraft knows which
+    // language the user set for its own UI, and the browser's preferred language is not that.
+    if let Some(l) = host.and_then(lang_from_tag) {
+        return l;
+    }
     first_supported(tags.iter().map(String::as_str)).unwrap_or(Lang::EN)
+}
+
+/// The interface language the embedding page asked for, as a BCP 47 tag.
+static HOST_LANGUAGE: OnceLock<String> = OnceLock::new();
+
+/// The language the page hosting WordCraft displays its own interface in, from its URL
+/// (`?lang=zh-CN`). The web build calls this before the app starts; a browser's preferred
+/// language is the browser's, not the host's, so an embedded app would otherwise open in a
+/// different language than the window around it. Resolved through [`lang_from_tag`], so a region
+/// tag (`zh-CN`) lands on the language WordCraft has a catalog for (`zh-hans`). Called twice, the
+/// first wins: the startup language is decided once.
+pub fn set_host_language(tag: &str) {
+    if !tag.is_empty() {
+        HOST_LANGUAGE.set(tag.to_owned()).ok();
+    }
+}
+
+/// The tag [`set_host_language`] recorded, if any.
+fn host_language() -> Option<&'static str> {
+    HOST_LANGUAGE.get().map(String::as_str)
 }
 
 /// The system region (#838): it picks the paper File › New starts on, the default measurement

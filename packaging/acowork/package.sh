@@ -57,8 +57,16 @@ elif [[ "$WITH_WEB_UI" == "1" ]]; then
   # The web build embeds its translations and its Chinese interface face from local checkouts; a
   # package built without them has no catalogs at all, and its only CJK face is the Japanese one,
   # which lacks a quarter of the simplified hanzi the interface renders.
-  : "${CRAFT_I18N_DIR:?WITH_WEB_UI needs CRAFT_I18N_DIR (a craft-i18n checkout): a package without the catalogs cannot change language}"
-  : "${CRAFT_FONTS_DIR:?WITH_WEB_UI needs CRAFT_FONTS_DIR (a craft-fonts checkout): the web build's CJK face comes from it}"
+  # Plain checks rather than `${VAR:?message}`: the apostrophe in a message word is
+  # never closed, and bash then fails to parse the whole script whichever branch runs.
+  if [[ -z "${CRAFT_I18N_DIR:-}" ]]; then
+    echo "WITH_WEB_UI needs CRAFT_I18N_DIR (a craft-i18n checkout): a package without the catalogs cannot change language" >&2
+    exit 1
+  fi
+  if [[ -z "${CRAFT_FONTS_DIR:-}" ]]; then
+    echo "WITH_WEB_UI needs CRAFT_FONTS_DIR (a craft-fonts checkout): the CJK face of the web build comes from it" >&2
+    exit 1
+  fi
   pinned="$(cat "$ROOT/craft-i18n.rev" 2>/dev/null | tr -d '[:space:]')"
   actual="$(git -C "$CRAFT_I18N_DIR" rev-parse HEAD 2>/dev/null || true)"
   if [[ -n "$actual" && -n "$pinned" && "$actual" != "$pinned" ]]; then

@@ -331,7 +331,21 @@ fn load_system_fonts(ctx: egui::Context, messages: Rc<RefCell<Vec<String>>>) {
         let query_fn = match js_sys::Reflect::get(&window, &wasm_bindgen::JsValue::from_str("queryLocalFonts")) {
             Ok(val) if val.is_function() => js_sys::Function::from(val),
             _ => {
-                messages.borrow_mut().push(wordcraft_ui_egui::i18n::t("Local font access is not supported by your browser.").to_string());
+                // ACowork / WebView2: no Local Font Access. The injected bridge exposes
+                // `acoworkLoadHostFonts`, which pulls every face `/fonts` can serve on this OS
+                // (Windows, macOS, and Linux candidates alike).
+                if let Ok(host) = js_sys::Reflect::get(&window, &wasm_bindgen::JsValue::from_str("acoworkLoadHostFonts"))
+                    && host.is_function()
+                {
+                    let _ = js_sys::Function::from(host).call0(&window);
+                    messages.borrow_mut().push(
+                        wordcraft_ui_egui::i18n::t("Loading fonts available on this computer…").to_string(),
+                    );
+                } else {
+                    messages.borrow_mut().push(
+                        wordcraft_ui_egui::i18n::t("Local font access is not supported by your browser.").to_string(),
+                    );
+                }
                 ctx.request_repaint();
                 return;
             }
@@ -340,7 +354,16 @@ fn load_system_fonts(ctx: egui::Context, messages: Rc<RefCell<Vec<String>>>) {
             Ok(p) => js_sys::Promise::from(p),
             Err(e) => {
                 log::warn!("queryLocalFonts call failed: {e:?}");
-                messages.borrow_mut().push(wordcraft_ui_egui::i18n::t("Local font access was denied.").to_string());
+                if let Ok(host) = js_sys::Reflect::get(&window, &wasm_bindgen::JsValue::from_str("acoworkLoadHostFonts"))
+                    && host.is_function()
+                {
+                    let _ = js_sys::Function::from(host).call0(&window);
+                    messages.borrow_mut().push(
+                        wordcraft_ui_egui::i18n::t("Loading fonts available on this computer…").to_string(),
+                    );
+                } else {
+                    messages.borrow_mut().push(wordcraft_ui_egui::i18n::t("Local font access was denied.").to_string());
+                }
                 ctx.request_repaint();
                 return;
             }
@@ -349,7 +372,16 @@ fn load_system_fonts(ctx: egui::Context, messages: Rc<RefCell<Vec<String>>>) {
             Ok(val) => val,
             Err(e) => {
                 log::warn!("queryLocalFonts promise rejected: {e:?}");
-                messages.borrow_mut().push(wordcraft_ui_egui::i18n::t("Local font access was denied.").to_string());
+                if let Ok(host) = js_sys::Reflect::get(&window, &wasm_bindgen::JsValue::from_str("acoworkLoadHostFonts"))
+                    && host.is_function()
+                {
+                    let _ = js_sys::Function::from(host).call0(&window);
+                    messages.borrow_mut().push(
+                        wordcraft_ui_egui::i18n::t("Loading fonts available on this computer…").to_string(),
+                    );
+                } else {
+                    messages.borrow_mut().push(wordcraft_ui_egui::i18n::t("Local font access was denied.").to_string());
+                }
                 ctx.request_repaint();
                 return;
             }

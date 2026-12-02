@@ -32,8 +32,13 @@ const CANDIDATES: &[Candidate] = &[
     Candidate { family: "FangSong", aliases: &["仿宋", "仿宋_GB2312"], files: &["simfang.ttf"] },
     Candidate { family: "DengXian", aliases: &["等线"], files: &["Deng.ttf", "DengXian.ttf"] },
     Candidate { family: "Microsoft YaHei", aliases: &["微软雅黑", "Microsoft YaHei UI"], files: &["msyh.ttc", "msyh.ttf"] },
-    Candidate { family: "Calibri", aliases: &[], files: &["calibri.ttf"] },
-    Candidate { family: "Arial", aliases: &[], files: &["arial.ttf"] },
+    // Recent Word defaults; without these the ribbon shows a missing-font warning on New.
+    Candidate { family: "Aptos", aliases: &["Aptos Display", "Aptos Narrow", "Aptos Serif"], files: &["Aptos.ttf", "aptos.ttf", "Aptos-Regular.ttf"] },
+    // Office Aptos is often absent on a stock Windows: Calibri (then Arial) stands in so New
+    // Document is not stuck with a missing-font warning. `find_available` skips a candidate
+    // whose files are missing and keeps walking.
+    Candidate { family: "Calibri", aliases: &["Aptos", "Aptos Display", "Aptos Narrow", "Aptos Serif"], files: &["calibri.ttf"] },
+    Candidate { family: "Arial", aliases: &["Aptos", "Aptos Display", "Aptos Narrow", "Aptos Serif"], files: &["arial.ttf"] },
     Candidate { family: "Times New Roman", aliases: &[], files: &["times.ttf"] },
 ];
 
@@ -45,7 +50,8 @@ const CANDIDATES: &[Candidate] = &[
     Candidate { family: "Kaiti SC", aliases: &["楷体", "KaiTi"], files: &["Kaiti.ttc"] },
     Candidate { family: "PingFang SC", aliases: &["微软雅黑", "Microsoft YaHei", "苹方-简"], files: &["PingFang.ttc"] },
     Candidate { family: "Hiragino Sans GB", aliases: &["冬青黑体"], files: &["Hiragino Sans GB.ttc"] },
-    Candidate { family: "Helvetica", aliases: &[], files: &["Helvetica.ttc", "HelveticaNeue.ttc"] },
+    // Word's current default; macOS has no Aptos — Helvetica stands in so New is not "missing".
+    Candidate { family: "Helvetica", aliases: &["Aptos", "Aptos Display", "Aptos Narrow"], files: &["Helvetica.ttc", "HelveticaNeue.ttc"] },
     Candidate { family: "Arial", aliases: &[], files: &["Arial.ttf"] },
     Candidate { family: "Times New Roman", aliases: &[], files: &["Times New Roman.ttf", "Times.ttc"] },
 ];
@@ -56,10 +62,9 @@ const CANDIDATES: &[Candidate] = &[
 const CANDIDATES: &[Candidate] = &[
     Candidate { family: "Noto Serif CJK SC", aliases: &["宋体", "SimSun"], files: &["NotoSerifCJK-Regular.ttc", "NotoSerifCJKsc-Regular.otf"] },
     Candidate { family: "Noto Sans CJK SC", aliases: &["微软雅黑", "Microsoft YaHei", "黑体", "SimHei"], files: &["NotoSansCJK-Regular.ttc", "NotoSansCJKsc-Regular.otf"] },
-    Candidate { family: "Liberation Sans", aliases: &[], files: &["LiberationSans-Regular.ttf"] },
-    Candidate { family: "Liberation Serif", aliases: &[], files: &["LiberationSerif-Regular.ttf"] },
-    Candidate { family: "Arial", aliases: &[], files: &["LiberationSans-Regular.ttf"] },
-    Candidate { family: "Times New Roman", aliases: &[], files: &["LiberationSerif-Regular.ttf"] },
+    // Word's current default; stock Linux has no Aptos — Liberation Sans stands in.
+    Candidate { family: "Liberation Sans", aliases: &["Aptos", "Aptos Display", "Aptos Narrow", "Arial"], files: &["LiberationSans-Regular.ttf"] },
+    Candidate { family: "Liberation Serif", aliases: &["Times New Roman"], files: &["LiberationSerif-Regular.ttf"] },
     Candidate { family: "Noto Sans", aliases: &[], files: &["NotoSans-Regular.ttf"] },
     Candidate { family: "Noto Serif", aliases: &[], files: &["NotoSerif-Regular.ttf"] },
     Candidate { family: "DejaVu Sans", aliases: &[], files: &["DejaVuSans.ttf"] },
@@ -130,32 +135,44 @@ fn find_file(names: &[&'static str]) -> Option<PathBuf> {
     None
 }
 
-/// One face by any name it is asked for, `等线 Light` included: a weight is not a
-/// different family, and the file it lives in is the family's.
-fn find(family: &str) -> Option<&'static Candidate> {
-    let exact = |name: &str| {
-        CANDIDATES.iter().find(|c| {
-            c.family.eq_ignore_ascii_case(name) || c.aliases.iter().any(|a| a.eq_ignore_ascii_case(name))
+/// Whether `candidate` answers to `name` (its English family or any alias).
+fn answers_to(candidate: &Candidate, name: &str) -> bool {
+    candidate.family.eq_ignore_ascii_case(name) || candidate.aliases.iter().any(|a| a.eq_ignore_ascii_case(name))
+}
+
+/// The base family name when `family` is a weight form (`等线 Light` → `等线`).
+fn base_family(family: &str) -> &str {
+    family
+        .rsplit_once(' ')
+        .map(|(head, tail)| match tail.to_ascii_lowercase().as_str() {
+            "light" | "regular" | "medium" | "bold" | "semilight" | "semibold" | "thin" | "black" => head.trim(),
+            _ => family,
         })
-    };
-    if let Some(c) = exact(family) {
-        return Some(c);
+        .unwrap_or(family)
+}
+
+/// One face by any name it is asked for, preferring a candidate whose file is on this machine.
+/// Aptos may match several rows (real Aptos, then Calibri/Arial stand-ins); the first with a
+/// readable file wins so a stock Windows still serves Word's default.
+fn find_available(family: &str) -> Option<(&'static Candidate, PathBuf)> {
+    let name = family.trim();
+    let base = base_family(name);
+    for candidate in CANDIDATES {
+        let matches = answers_to(candidate, name) || (base != name && answers_to(candidate, base));
+        if matches
+            && let Some(path) = find_file(candidate.files)
+        {
+            return Some((candidate, path));
+        }
     }
-    let base = family.rsplit_once(' ').map(|(head, tail)| match tail.to_ascii_lowercase().as_str() {
-        "light" | "regular" | "medium" | "bold" | "semilight" | "semibold" | "thin" | "black" => head.trim(),
-        _ => family,
-    });
-    base.filter(|b| *b != family).and_then(exact)
+    None
 }
 
 /// `GET /fonts/{family}` → the file's base64 (what `font.add` takes), or 404
 /// when this machine has no such face.
 pub async fn serve(Path(family): Path<String>) -> Response {
-    let Some(candidate) = find(family.trim()) else {
+    let Some((_candidate, path)) = find_available(&family) else {
         return (StatusCode::NOT_FOUND, "no such family").into_response();
-    };
-    let Some(path) = find_file(candidate.files) else {
-        return (StatusCode::NOT_FOUND, "that family is not installed").into_response();
     };
     let Ok(bytes) = std::fs::read(&path) else {
         return (StatusCode::INTERNAL_SERVER_ERROR, "could not read the font file").into_response();

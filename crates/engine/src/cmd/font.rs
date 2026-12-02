@@ -9,7 +9,7 @@
 
 use serde_json::{Value, json};
 use wordcraft_doc::Document;
-use wordcraft_fonts::{FontDb, UserFont};
+use wordcraft_fonts::{FontDb, UserFont, UserFontError, decode_font_file};
 use wordcraft_layout::DocLayout;
 
 use crate::cmd::insert::base64_decode;
@@ -88,19 +88,56 @@ fn add(s: &mut Session, v: &Value) -> CmdResult {
         return Ok(json!({"pending": true}));
     };
     check_font_store(FontDb::global().user_font_dir().as_deref())?;
-    let r = FontDb::global().install_font(&name, &bytes).map_err(|e| CmdError::Failed(e.to_string()))?;
-    // Text already set in the family (shown in a fallback until now) takes the new font.
-    s.relayout();
-    let families = r.font.families().join(", ");
-    s.status = match &r.warning {
-        Some(w) => format!("Added {families} ({w})"),
-        None => format!("Added {families}"),
+    // ACowork loads `/fonts/<requested>` which may be a stand-in file (Aptos → Calibri /
+    // Helvetica). Register the requested name so missing-font warnings clear cross-platform.
+    let requested = p::str(v, "family").unwrap_or(name.as_str());
+    let stem = requested
+        .rsplit_once('.')
+        .map(|(h, ext)| {
+            let e = ext.to_ascii_lowercase();
+            if matches!(e.as_str(), "ttf" | "otf" | "ttc" | "otc" | "woff" | "woff2") {
+                h
+            } else {
+                requested
+            }
+        })
+        .unwrap_or(requested);
+    let alias_requested = |face_ids: &[u32], families: &[String]| {
+        if !stem.is_empty() && !families.iter().any(|f| f.eq_ignore_ascii_case(stem)) {
+            FontDb::global().alias_faces(face_ids, &[stem]);
+        }
     };
-    let mut out = font_json(&r.font);
-    if let Some(w) = r.warning {
-        out["warning"] = json!(w);
+    match FontDb::global().install_font(&name, &bytes) {
+        Ok(r) => {
+            alias_requested(r.font.face_ids(), &r.font.families());
+            // Text already set in the family (shown in a fallback until now) takes the new font.
+            s.relayout();
+            let families = r.font.families().join(", ");
+            s.status = match &r.warning {
+                Some(w) => format!("Added {families} ({w})"),
+                None => format!("Added {families}"),
+            };
+            let mut out = font_json(&r.font);
+            if let Some(w) = r.warning {
+                out["warning"] = json!(w);
+            }
+            Ok(out)
+        }
+        // Stand-in already loaded (Helvetica/Calibri): still register the requested alias.
+        Err(UserFontError::AlreadyAvailable(families)) => {
+            let sfnt = decode_font_file(&bytes).map_err(|e| CmdError::Failed(e.to_string()))?;
+            let ids = FontDb::global().face_ids_matching_file(&sfnt);
+            alias_requested(&ids, &families);
+            s.relayout();
+            s.status = format!("Already available: {}", families.join(", "));
+            Ok(json!({
+                "families": families,
+                "faces": families.iter().map(|f| json!({"family": f, "style": "Regular"})).collect::<Vec<_>>(),
+                "aliased": !stem.is_empty(),
+            }))
+        }
+        Err(e) => Err(CmdError::Failed(e.to_string())),
     }
-    Ok(out)
 }
 
 fn list(_: &mut Session, v: &Value) -> CmdResult {

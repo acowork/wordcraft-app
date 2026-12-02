@@ -129,7 +129,16 @@ impl FontDb {
 
     /// Is a face named `family` (typographic, legacy, full or PostScript) loaded?
     pub fn is_loaded(&self, family: &str) -> bool {
-        self.read_faces().iter().any(|f| f.named(family))
+        if self.read_faces().iter().any(|f| f.named(family)) {
+            return true;
+        }
+        // Host stand-in aliases (Aptos → Calibri) live outside `local_names` when the face Arc
+        // was already shared with a FaceRef.
+        self.aliases
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&family.to_ascii_lowercase())
+            .is_some_and(|(_, english)| self.read_faces().iter().any(|f| f.named(english)))
     }
 
     /// A variable font's axes: (tag, name, min, default, max), empty for static fonts.

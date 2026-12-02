@@ -11,9 +11,24 @@ impl FontDb {
     /// Word's font list, this holds each face's legacy family name too ("Roboto Light", "Inter
     /// SemiBold"), which [`FontDb::face`] resolves to that face.
     pub fn families(&self) -> Vec<String> {
-        let mut v: Vec<String> = self.read_faces().iter().flat_map(|f| [f.family.clone(), f.legacy_family.clone()]).collect();
+        let mut v: Vec<String> = self
+            .read_faces()
+            .iter()
+            .flat_map(|f| {
+                std::iter::once(f.family.clone())
+                    .chain(std::iter::once(f.legacy_family.clone()))
+                    .chain(f.local_names.iter().map(|n| n.name.clone()))
+            })
+            .collect();
         #[cfg(not(target_arch = "wasm32"))]
         v.extend(self.read_catalog().iter().flat_map(|c| [c.family.clone(), c.legacy.clone()]));
+        v.extend(
+            self.aliases
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .values()
+                .map(|(display, _)| display.clone()),
+        );
         v.sort_by_key(|a| a.to_lowercase());
         v.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
         v
@@ -74,7 +89,11 @@ impl FontDb {
         if let Some(e) = self.read_catalog().iter().find_map(|c| hit(&c.local)) {
             return Some(e);
         }
-        None
+        self.aliases
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&family.to_ascii_lowercase())
+            .map(|(_, english)| english.clone())
     }
 
     /// Style names available for `family` (Regular first, then by weight). For a legacy family

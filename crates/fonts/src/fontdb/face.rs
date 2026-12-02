@@ -331,12 +331,13 @@ impl FontFace {
             .map_err(|e| log::warn!("Cannot hint {:?} at {ppem} px: {e}", self.family))
             .ok()
     }
-    /// Is `family` this face's typographic, legacy, full or PostScript name?
+    /// Is `family` this face's typographic, legacy, full, PostScript, or localized name?
     pub fn named(&self, family: &str) -> bool {
         self.family.eq_ignore_ascii_case(family)
             || self.legacy_family.eq_ignore_ascii_case(family)
             || self.full_name.as_ref().is_some_and(|n| n.eq_ignore_ascii_case(family))
             || self.postscript.as_ref().is_some_and(|n| n.eq_ignore_ascii_case(family))
+            || self.local_names.iter().any(|n| n.name.eq_ignore_ascii_case(family) || n.english.eq_ignore_ascii_case(family))
     }
     /// Does the face map `c` to a glyph?
     pub fn covers(&self, c: char) -> bool {

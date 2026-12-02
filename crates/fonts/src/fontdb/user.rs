@@ -93,7 +93,7 @@ pub struct UserFont {
     pub faces: Vec<(String, String)>,
     /// Where it is stored (desktop); `None` when it lasts for the session only.
     pub path: Option<PathBuf>,
-    face_ids: Vec<u32>,
+    pub(crate) face_ids: Vec<u32>,
 }
 
 impl UserFont {
@@ -106,6 +106,11 @@ impl UserFont {
             }
         }
         v
+    }
+
+    /// The face ids it added (for [`FontDb::alias_faces`]).
+    pub fn face_ids(&self) -> &[u32] {
+        &self.face_ids
     }
 }
 
@@ -464,6 +469,77 @@ impl FontDb {
             f.path.clone_from(&font.path);
         }
         Ok(Installed { font, warning })
+    }
+
+    /// Register extra family names for faces just installed (ACowork `/fonts/<alias>` may return
+    /// another platform's stand-in file — e.g. Aptos → Helvetica on macOS — while the document
+    /// still names the alias).
+    ///
+    /// Prefer mutating [`FontFace::local_names`] when the `Arc` is unique; always record the
+    /// alias in [`FontDb::aliases`] so lookups still resolve after [`FaceRef`] has leaked a clone.
+    pub fn alias_faces(&self, face_ids: &[u32], aliases: &[&str]) {
+        if face_ids.is_empty() || aliases.is_empty() {
+            return;
+        }
+        let mut faces = self.faces.write().unwrap_or_else(|e| e.into_inner());
+        let mut map = self.aliases.write().unwrap_or_else(|e| e.into_inner());
+        let mut changed = false;
+        for face in faces.iter_mut() {
+            if !face_ids.contains(&face.id) {
+                continue;
+            }
+            let english = face.family.clone();
+            if let Some(slot) = Arc::get_mut(face) {
+                for alias in aliases {
+                    let alias = alias.trim();
+                    if alias.is_empty() || slot.named(alias) {
+                        continue;
+                    }
+                    slot.local_names.push(crate::LocalName {
+                        lang: String::new(),
+                        name: alias.to_string(),
+                        english: english.clone(),
+                    });
+                    changed = true;
+                }
+            }
+            for alias in aliases {
+                let alias = alias.trim();
+                if alias.is_empty() || alias.eq_ignore_ascii_case(&english) {
+                    continue;
+                }
+                let key = alias.to_ascii_lowercase();
+                if map.get(&key).is_some_and(|(_, e)| e.eq_ignore_ascii_case(&english)) {
+                    continue;
+                }
+                map.insert(key, (alias.to_string(), english.clone()));
+                changed = true;
+            }
+        }
+        if changed {
+            drop(map);
+            drop(faces);
+            self.fonts_changed();
+        }
+    }
+
+    /// Faces currently loaded that match the typographic family+style pairs in `sfnt` (used when
+    /// `install_font` reports already-available and the host still needs an alias registered).
+    pub fn face_ids_matching_file(&self, sfnt: &[u8]) -> Vec<u32> {
+        let found = enumerate_faces(sfnt, MAX_FACES_PER_FILE);
+        if found.is_empty() {
+            return Vec::new();
+        }
+        let faces = self.read_faces();
+        found
+            .into_iter()
+            .filter_map(|f| {
+                faces
+                    .iter()
+                    .find(|g| g.family.eq_ignore_ascii_case(&f.family) && g.style.eq_ignore_ascii_case(&f.style))
+                    .map(|g| g.id)
+            })
+            .collect()
     }
 
     /// Add the fonts a document embeds (#1171) for this run: not recorded as user fonts, never

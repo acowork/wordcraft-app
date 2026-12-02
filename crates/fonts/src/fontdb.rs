@@ -67,6 +67,12 @@ pub struct FontDb {
     catalog: RwLock<Vec<CatalogEntry>>,
     /// Fonts the user added at run time, and the folder they are stored in (#582).
     user: RwLock<user::UserFonts>,
+    /// Extra names a loaded face answers to (lowercase alias → (display form, English family)).
+    /// Used when the ACowork host serves `/fonts/<alias>` as another platform's stand-in file
+    /// (Aptos → Calibri / Helvetica): `FaceRef` may already hold an `Arc` clone of that face, so
+    /// mutating [`FontFace::local_names`] through `Arc::get_mut` fails; this map still clears
+    /// missing-font warnings via [`FontDb::english_family`] / [`FontDb::is_loaded`].
+    aliases: RwLock<HashMap<String, (String, String)>>,
     /// Bumped whenever user fonts are added or removed ([`FontDb::generation`]).
     generation: AtomicU64,
     /// The folders the system font scan reads (the platform's font folders for [`FontDb::global`]).
@@ -136,6 +142,7 @@ impl FontDb {
             #[cfg(not(target_arch = "wasm32"))]
             catalog: RwLock::new(Vec::new()),
             user: RwLock::new(user::UserFonts::default()),
+            aliases: RwLock::new(HashMap::new()),
             generation: AtomicU64::new(0),
             font_dirs,
             #[cfg(not(target_arch = "wasm32"))]
@@ -197,6 +204,25 @@ impl FontDb {
 
     fn read_faces(&self) -> std::sync::RwLockReadGuard<'_, Vec<Arc<FontFace>>> {
         self.faces.read().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Each distinct font file currently loaded (bundled + user + document), for syncing into a
+    /// picker catalog. Collections appear once; faces that share a buffer are not duplicated.
+    pub fn unique_font_files(&self) -> Vec<Vec<u8>> {
+        use std::collections::HashSet;
+        let faces = self.read_faces();
+        let mut seen: HashSet<usize> = HashSet::new();
+        let mut out = Vec::new();
+        for face in faces.iter() {
+            let key = match &face.bytes {
+                FontBytes::Static(b) => *b as *const [u8] as *const u8 as usize,
+                FontBytes::Owned(b) => Arc::as_ptr(b) as usize,
+            };
+            if seen.insert(key) {
+                out.push(face.data().to_vec());
+            }
+        }
+        out
     }
 
     /// The system font catalog, scanned first if it hasn't been yet.

@@ -1,15 +1,39 @@
 //! The font box: Word's plain font picker over the app's catalog and its one recent-fonts list.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use craft::font_manager::Catalog;
+use craft::font_manager::craft_font_catalog::{Limits, Source};
 use craft::font_manager::picker::{FontPicker, FontPickerKind, FontPickerOutput, FontPickerSettings, MissingAdvice};
 use craft::ui::contract::{Bind, Show as _};
 use craft::ui::runtime::env::Label;
 use egui::Ui;
 use serde_json::json;
+use wordcraft_fonts::FontDb;
 
 use crate::WordApp;
+
+/// Keep the ribbon picker catalog ready and aligned with [`FontDb`].
+///
+/// `FontPicker` only kicks [`Catalog::scan_in_background`]; on wasm that spawn fails and
+/// `is_ready()` never flips, so the field stays on "Loading fonts…". Calling `families()` runs
+/// the first scan on this thread. Host `font.add` updates `FontDb` only — push those files into
+/// the craft catalog when its generation moves.
+fn ensure_picker_catalog() -> Arc<Catalog> {
+    static SYNCED_GEN: AtomicU64 = AtomicU64::new(u64::MAX);
+    let catalog = Arc::clone(Catalog::global());
+    if !catalog.is_ready() {
+        let _ = catalog.families();
+    }
+    let fontdb_gen = FontDb::global().generation();
+    if SYNCED_GEN.swap(fontdb_gen, Ordering::AcqRel) != fontdb_gen {
+        for bytes in FontDb::global().unique_font_files() {
+            let _ = catalog.add_bytes(bytes, Source::User, &Limits::default());
+        }
+    }
+    catalog
+}
 
 /// A catalog a dialog form holds; forms compare equal when they hold the same catalog.
 #[derive(Clone, Default)]
@@ -91,9 +115,9 @@ pub fn font_picker<'a>(
 pub fn font_box(ui: &mut Ui, app: &mut WordApp, label: impl Into<Label>, family: &mut String) -> FontPickerOutput {
     let warning = app.font_box_warning(family);
     let rows = actions();
-    let catalog = Catalog::global();
+    let catalog = ensure_picker_catalog();
     // PLAN: assumed `UiState::font_picker: FontPickerSettings`, replacing `recent_fonts` (app-hub).
-    let out = font_picker(label, Bind::bound(family), catalog, Bind::bound(&mut app.ui.font_picker), &rows, warning.as_deref()).show(ui);
+    let out = font_picker(label, Bind::bound(family), &catalog, Bind::bound(&mut app.ui.font_picker), &rows, warning.as_deref()).show(ui);
     if let Some(command) = out.action.and_then(action_command) {
         let _ = app.run(command, json!({}));
     }
@@ -103,7 +127,7 @@ pub fn font_box(ui: &mut Ui, app: &mut WordApp, label: impl Into<Label>, family:
 impl WordApp {
     /// The font catalog every font box lists: the process's one catalog.
     pub(crate) fn font_catalog(&self) -> Arc<Catalog> {
-        Arc::clone(Catalog::global())
+        ensure_picker_catalog()
     }
 
     /// The font pickers' remembered state: stars and the one recent-fonts list.

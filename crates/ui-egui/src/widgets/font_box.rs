@@ -115,7 +115,7 @@ pub fn font_picker<'a>(
 pub fn font_box(ui: &mut Ui, app: &mut WordApp, label: impl Into<Label>, family: &mut String) -> FontPickerOutput {
     let warning = app.font_box_warning(family);
     let rows = actions();
-    let catalog = ensure_picker_catalog();
+    let catalog = app.font_catalog();
     // PLAN: assumed `UiState::font_picker: FontPickerSettings`, replacing `recent_fonts` (app-hub).
     let out = font_picker(label, Bind::bound(family), &catalog, Bind::bound(&mut app.ui.font_picker), &rows, warning.as_deref()).show(ui);
     if let Some(command) = out.action.and_then(action_command) {
@@ -125,8 +125,15 @@ pub fn font_box(ui: &mut Ui, app: &mut WordApp, label: impl Into<Label>, family:
 }
 
 impl WordApp {
-    /// The font catalog every font box lists: the process's one catalog.
+    /// The font catalog every font box lists: the process's one catalog (or an isolated test
+    /// catalog when set).
     pub(crate) fn font_catalog(&self) -> Arc<Catalog> {
+        // The host's font channel adds faces to the process font database: a picker that
+        // listed the catalogue without them would not offer the fonts the host sent.
+        #[cfg(test)]
+        if let Some(catalog) = &self.font_catalog {
+            return Arc::clone(catalog);
+        }
         ensure_picker_catalog()
     }
 

@@ -355,6 +355,19 @@ pub(crate) fn go_to_page(app: &mut WordApp, id: &str) {
                 app.ui.backstage_page = "saveAs".into();
             }
         }
+        // In the browser Save As is a host/download save, not a page with Browse…: the file
+        // service has no Save picker, so the page's Browse button was a no-op.
+        "saveAs" if app.browser_saves() => {
+            let r = app.run("file.saveAs", json!({}));
+            if r.is_ok_and(|v| {
+                v.get("saved").and_then(serde_json::Value::as_bool) == Some(true) || v.get("downloaded").is_some()
+            }) {
+                app.ui.backstage = false;
+                app.canvas.focus_page_after_pass();
+            } else {
+                app.ui.backstage_page = "saveAs".into();
+            }
+        }
         "saveAs" => {
             app.ui.backstage_page = "saveAs".into();
         }

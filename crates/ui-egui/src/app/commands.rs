@@ -210,6 +210,10 @@ impl WordApp {
             let opened_name = self.session.path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string());
             let new_file = id == "file.saveAs" || opened_name.as_deref() != Some(name.as_str());
             let len = bytes.len();
+            // Recent on the web reopens from these bytes; keep the last successful save under this name.
+            if marked_saved {
+                self.remember_web_bytes(&name, &bytes);
+            }
             // PLAN: assumed `self.host.files()` is the app's `craft::host::Files`.
             let request = PickRequest::save("document").file_name(name.clone()).save_as(marked_saved && new_file);
             let ticket = self.host.files().save(request, bytes);

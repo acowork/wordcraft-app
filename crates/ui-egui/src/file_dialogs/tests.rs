@@ -495,6 +495,30 @@ fn web_pdf_export_keeps_an_existing_suffix_in_any_case() {
     }
 }
 
+/// Browser Save As must not open a Save picker (that answers Unavailable and looked like a
+/// no-op under Backstage). It hands the bytes through `Files::save` instead.
+#[test]
+fn browser_save_as_dialog_saves_instead_of_opening_a_picker() {
+    let files = Arc::new(ScriptedFiles::new().in_browser().saving_suggested());
+    let mut a = app_over(&files, wordcraft_doc::Document::from_text(UNSAVED));
+    a.ui.backstage = true;
+    a.ui.backstage_page = "saveAs".into();
+    a.save_as_dialog();
+    a.settle_saves();
+    let saved = files
+        .requests()
+        .iter()
+        .filter(|r| r.kind == PickKind::Save && r.save_as)
+        .filter_map(|r| r.file_name.clone())
+        .collect::<Vec<_>>();
+    assert!(!saved.is_empty(), "browser Save As must call Files::save: {:?}", files.requests());
+    assert!(
+        saved.iter().any(|name| files.file(std::path::Path::new(name)).is_some_and(|b| b.starts_with(b"PK"))),
+        "the host received the document bytes for {saved:?}"
+    );
+    assert!(!a.ui.backstage, "backstage closes once the host took the save");
+}
+
 /// Open, Save As and Export PNG from the command search (no path) ask for a file the same way.
 #[test]
 fn file_commands_without_a_path_ask_for_one() {

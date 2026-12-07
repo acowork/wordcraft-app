@@ -207,6 +207,7 @@ impl WordApp {
                 let data = base64_encode(&bytes);
                 match after {
                     AfterPick::OpenDocument { .. } => {
+                        self.remember_web_bytes(&name, &bytes);
                         let r = self.run("file.open", json!({"path": name, "data": data}));
                         self.ui.backstage = false;
                         r
@@ -391,7 +392,23 @@ impl WordApp {
     }
 
     /// Ask where to save, then save there (File › Save As).
+    ///
+    /// In the browser the file service cannot open a Save picker (`PickKind::Save` answers
+    /// Unavailable); Save As must go through [`Files::save`] / `file.saveAs`, which hands the
+    /// bytes to the host page (or downloads them). Opening a picker here looked like a no-op
+    /// under Backstage, whose render loop hides the status bar that would have said why.
     pub fn save_as_dialog(&mut self) {
+        if self.browser_saves() {
+            let r = self.run("file.saveAs", json!({}));
+            if r.is_ok_and(|v| v.get("downloaded").is_some() || v.get("saved").and_then(Value::as_bool) == Some(true)) {
+                self.ui.backstage = false;
+                if let Some(ctx) = self.ctx.clone() {
+                    self.canvas.focus_page(&ctx);
+                }
+                self.clear_save_as_error();
+            }
+            return;
+        }
         let _ = self.save_as(AfterSave::Nothing);
     }
 

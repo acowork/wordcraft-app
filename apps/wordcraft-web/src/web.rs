@@ -216,6 +216,7 @@ impl eframe::App for WebShell {
         for msg in msgs {
             self.app.status(msg);
         }
+        crate::host::Bridge::apply_host_name(&mut self.app);
         self.app.logic(ctx);
         if let Some(author) = &self.author {
             author.keep_own_author(&self.settings);

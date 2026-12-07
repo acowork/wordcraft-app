@@ -126,6 +126,9 @@ impl WordApp {
     /// in a window of its own (or its window comes forward if it is already open). A file a
     /// dialog picked arrives while any window draws, so the document it was asked from is made
     /// active again first.
+    ///
+    /// On the web (`browser_saves`) there is no filesystem: an already-open document is activated,
+    /// else Recent reopens from the bytes kept for this session, else the user must open it again.
     pub fn open_file(&mut self, path: &str, into: Option<u64>) -> Result<Value, String> {
         if let Some(id) = into
             && id != self.session.document_id()
@@ -133,7 +136,53 @@ impl WordApp {
         {
             self.show_document(id)?;
         }
+        if self.browser_saves() {
+            if self.session.find_open(std::path::Path::new(path)).is_some() {
+                return self.run("file.open", json!({"path": path}));
+            }
+            if let Some(bytes) = self.web_bytes_for(path) {
+                let data = wordcraft_engine::cmd::insert::base64_encode(bytes.as_ref());
+                return self.run("file.open", json!({"path": path, "data": data}));
+            }
+            return Err(format!("{path}: on the web, open this file again from File › Open"));
+        }
         self.run("file.open", json!({"path": path}))
+    }
+
+    /// Keep `bytes` for a later Recent reopen under `path` (and its file name) when saving is a
+    /// download. No-op on the desktop.
+    pub(crate) fn remember_web_bytes(&mut self, path: &str, bytes: impl AsRef<[u8]>) {
+        if !self.browser_saves() {
+            return;
+        }
+        let bytes: std::sync::Arc<[u8]> = std::sync::Arc::from(bytes.as_ref());
+        self.web_bytes.insert(path.to_string(), bytes.clone());
+        if let Some(name) = std::path::Path::new(path).file_name().and_then(|n| n.to_str())
+            && name != path
+        {
+            self.web_bytes.insert(name.to_string(), bytes);
+        }
+        if self.web_bytes.len() > crate::MAX_RECENT.saturating_mul(2) {
+            let keep: std::collections::HashSet<&str> = self
+                .ui
+                .recent
+                .iter()
+                .flat_map(|p| {
+                    let name = std::path::Path::new(p).file_name().and_then(|n| n.to_str());
+                    std::iter::once(p.as_str()).chain(name)
+                })
+                .chain(std::iter::once(path))
+                .chain(std::path::Path::new(path).file_name().and_then(|n| n.to_str()))
+                .collect();
+            self.web_bytes.retain(|k, _| keep.contains(k.as_str()));
+        }
+    }
+
+    /// Bytes kept for a Recent reopen of `path`, if any.
+    fn web_bytes_for(&self, path: &str) -> Option<std::sync::Arc<[u8]>> {
+        self.web_bytes.get(path).cloned().or_else(|| {
+            std::path::Path::new(path).file_name().and_then(|n| n.to_str()).and_then(|name| self.web_bytes.get(name).cloned())
+        })
     }
 
     /// Open a file the platform hands the app: one named on the command line (a double-click in
@@ -147,6 +196,9 @@ impl WordApp {
         let mut params = json!({"path": path});
         if let Some(data) = data {
             params["data"] = json!(data);
+            if let Some(bytes) = wordcraft_engine::cmd::insert::base64_decode(data) {
+                self.remember_web_bytes(path, bytes);
+            }
         }
         if is_word_template(path) {
             params["replaceBlank"] = json!(true);

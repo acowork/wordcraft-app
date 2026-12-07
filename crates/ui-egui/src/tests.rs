@@ -1494,6 +1494,25 @@ fn typed_scripted() -> (WordApp, Arc<ScriptedFiles>) {
     (a, files)
 }
 
+/// The host stored the document under another name (a Save As renamed it there, or the
+/// host's library de-duplicated it): the title bar shows the file's stem, so it must follow.
+#[test]
+fn a_host_name_replaces_the_old_one_in_the_title_bar() {
+    let dir = scratch("host-name");
+    let mut a = typed();
+    a.run("file.save", json!({"path": dir.join("a.docx").to_string_lossy()})).unwrap();
+    assert_eq!(a.title_stem(), "a");
+
+    a.apply_host_name("b.docx");
+
+    assert_eq!(a.title_stem(), "b", "the title bar names the file the host stored");
+    assert_eq!(a.session.path.as_deref(), Some(dir.join("b.docx").as_path()));
+
+    a.apply_host_name("");
+    assert_eq!(a.title_stem(), "b", "a host that says nothing renames nothing");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 fn body_text(a: &WordApp) -> String {
     a.session.doc.plain_text(wordcraft_doc::StoryRef::Body)
 }
@@ -2528,9 +2547,31 @@ impl HostSaves {
 /// Open `name` as the host page sends it (bytes of the typed document in that format).
 fn host_open(a: &mut WordApp, name: &str) {
     let bytes = wordcraft_engine::io::save_bytes_with(name, &typed().session.doc, None, &Default::default()).unwrap();
-    a.execute("file.open", json!({"path": name, "data": wordcraft_engine::cmd::insert::base64_encode(&bytes)})).unwrap();
+    a.open_from_platform(name, Some(&wordcraft_engine::cmd::insert::base64_encode(&bytes))).unwrap();
     a.run("text.insert", json!({"text": "Edited "})).unwrap();
     assert!(a.session.dirty);
+}
+
+/// Recent on the web reopens from the bytes kept when the host (or picker) handed the file over.
+#[test]
+fn recent_reopens_a_web_document_from_session_bytes() {
+    let mut a = app_with_files(Arc::new(ScriptedFiles::new().in_browser().saving_suggested()));
+    let name = "report.docx";
+    let bytes = wordcraft_engine::io::save_bytes_with(name, &typed().session.doc, None, &Default::default()).unwrap();
+    a.open_from_platform(name, Some(&wordcraft_engine::cmd::insert::base64_encode(&bytes))).unwrap();
+    a.execute("file.close", json!({"force": true})).unwrap();
+    crate::backstage::open_recent(&mut a, name).unwrap();
+    assert_eq!(a.session.path.as_deref().map(|p| p.to_string_lossy().into_owned()).as_deref(), Some(name));
+}
+
+/// Without session bytes, Recent on the web tells the user to open the file again — not the
+/// opaque "opened through the browser" filesystem error.
+#[test]
+fn recent_on_the_web_without_session_bytes_asks_to_open_again() {
+    let mut a = app_with_files(Arc::new(ScriptedFiles::new().in_browser()));
+    let err = crate::backstage::open_recent(&mut a, "gone.docx").unwrap_err();
+    assert!(err.contains("File › Open"), "{err}");
+    assert!(!err.contains("opened through the browser"), "{err}");
 }
 
 /// Save hands the opened file back under its own name and format; Save As says so and

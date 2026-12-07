@@ -20,6 +20,21 @@ pub(crate) struct Closing {
 }
 
 impl WordApp {
+    /// The host stored this document under `name`: a Save As renamed it there, or the
+    /// host's library de-duplicated it. The document's file is that one from now on, and
+    /// the title bar (the file's stem) follows it.
+    pub fn apply_host_name(&mut self, name: &str) {
+        let name = name.trim();
+        if name.is_empty() {
+            return;
+        }
+        if let Err(e) = self.session.run("file.rename", &json!({ "name": name })) {
+            // The host's name came from a file it stored: a refusal (a rejected name) is
+            // not worth interrupting the user over — the title just keeps the old one.
+            log::warn!("couldn't take the host's name {name}: {e}");
+        }
+    }
+
     /// Answer the Save Changes prompt of the running close operation: Save (through Save As for a
     /// new document) and carry on, carry on without saving, or cancel. A cancelled Save As cancels.
     pub(crate) fn answer_save_changes(&mut self, answer: CloseAnswer) -> Result<Value, String> {
@@ -657,6 +672,7 @@ impl WordApp {
                 }
                 // An OS open request that arrived as bytes, with no path.
                 Intake::Bytes { name, bytes } => {
+                    self.remember_web_bytes(&name, bytes.as_ref());
                     let data = wordcraft_engine::cmd::insert::base64_encode(bytes.as_ref());
                     if let Err(e) = self.run("file.open", json!({"path": name, "data": data})) {
                         self.report_open_failure(&name, &e);
@@ -721,6 +737,9 @@ impl WordApp {
             *placed_picture = Self::placed_in_text(&r);
             r
         } else if data.is_some() {
+            if let Some(bytes) = file.bytes.as_ref() {
+                self.remember_web_bytes(&name, bytes.as_ref());
+            }
             self.run("file.open", with_data(json!({"path": name})))
         } else {
             self.open_file(&name, None)

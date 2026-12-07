@@ -506,6 +506,9 @@ pub struct WordApp {
     autosave_path: Option<std::path::PathBuf>,
     /// Web: saves the browser's picker hasn't finished yet (#1315).
     saves_in_flight: Vec<SaveInFlight>,
+    /// Documents opened or saved in this browser session, keyed by path and file name, so Recent
+    /// can reopen them when there is no filesystem to read (`browser_saves`).
+    web_bytes: std::collections::HashMap<String, std::sync::Arc<[u8]>>,
     /// The Save Changes prompt this window is running and the command it holds back.
     pub(crate) closing: Option<app::Closing>,
     /// The file dialog the host is showing, and what its answer is for ([`file_dialogs`]).

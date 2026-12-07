@@ -41,6 +41,7 @@ use craft::host::{FileError, Files, PendingPick, PickId, PickRequest, Picked, Wr
 use craft::platform::browser_files::BrowserFiles;
 use craft::platform::open::{DroppedFile, IntakeSender};
 use craft::web_host::web::{FileData, Host, Message};
+use wasm_bindgen::JsValue;
 use wordcraft_ui_egui::{Services, WordApp};
 
 /// The app id in the host messages (`wordcraft:ready`).
@@ -64,6 +65,9 @@ thread_local! {
 #[derive(Clone)]
 pub struct Bridge {
     host: Rc<Host>,
+    /// The name the host stored the last save under, when it says one: a Save As renamed
+    /// the file there, or the host's library de-duplicated it.
+    stored_as: Rc<std::cell::RefCell<Option<String>>>,
 }
 
 impl Bridge {
@@ -71,7 +75,34 @@ impl Bridge {
     /// `data-host="page"` on the canvas, an unframed `?host=parent` page (it stays the normal app
     /// with downloads), or a parent on another origin.
     pub fn detect(canvas: &web_sys::HtmlCanvasElement) -> Option<Self> {
-        Some(Self { host: Rc::new(Host::connect(APP, canvas)?) })
+        let host = Host::connect(APP, canvas)?;
+        let bridge = Self { host: Rc::new(host), stored_as: Rc::default() };
+        bridge.listen_stored_names(canvas);
+        Some(bridge)
+    }
+
+    /// The host answers a save with `saved` and the name the file ended up with. The host
+    /// crate's `Message::Saved` carries only the id, so the name is read from the event.
+    fn listen_stored_names(&self, canvas: &web_sys::HtmlCanvasElement) {
+        use wasm_bindgen::JsCast;
+        let stored_as = self.stored_as.clone();
+        let handler = wasm_bindgen::closure::Closure::<dyn FnMut(web_sys::Event)>::new(move |event: web_sys::Event| {
+            let name = js_sys::Reflect::get(&event, &JsValue::from_str("detail"))
+                .ok()
+                .and_then(|detail| js_sys::Reflect::get(&detail, &JsValue::from_str("name")).ok())
+                .and_then(|name| name.as_string())
+                .unwrap_or_default();
+            if !name.is_empty() {
+                *stored_as.borrow_mut() = Some(name);
+            }
+        });
+        let target: &web_sys::EventTarget = canvas.as_ref();
+        // The canvas lives as long as the page: the listener has to as well.
+        let _ = target.add_event_listener_with_callback(
+            &craft::web_host::message_type(APP, "saved"),
+            handler.as_ref().unchecked_ref(),
+        );
+        handler.forget();
     }
 
     /// Report unsaved changes to the host page, hear the files it sends, and let [`HostedFiles`]
@@ -82,6 +113,15 @@ impl Bridge {
         // The crate does not repeat a state it already reported.
         let host = self.host.clone();
         services.on_dirty = Some(Box::new(move |dirty: bool| host.post_dirty(dirty)));
+    }
+
+    /// The host stored the document under the name it answers with (a Save As renamed it
+    /// there, or its library de-duplicated it): hand it to the app so its title follows.
+    pub fn apply_host_name(app: &mut WordApp) {
+        let name = BRIDGE.with(|b| b.borrow().as_ref().and_then(|b| b.stored_as.borrow_mut().take()));
+        if let Some(name) = name {
+            app.apply_host_name(&name);
+        }
     }
 
     /// `?author=`: the host's name for the user signs comments and tracked changes.

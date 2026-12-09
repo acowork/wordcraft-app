@@ -509,6 +509,32 @@ impl WordApp {
 
     /// File › Export: ask where to save a copy in this format, then write it.
     pub(crate) fn export_dialog(&mut self, ext: &str) {
+        // A page that saves by handing the bytes over (`browser_saves`) has no file system: a save
+        // dialog there is answered with nothing, and the export would vanish. Run it with the name
+        // alone instead — the command's browser branch turns it into the hand-over.
+        if self.browser_saves() {
+            let name = format!("{}.{}", self.title_stem(), crate::print_page::export_file_ext(ext));
+            let r = if ext == "png" {
+                self.run("file.exportPng", json!({"path": name}))
+            } else if ext == "xml" || ext == crate::print_page::EXPORT_WORD_2003 {
+                // The format the picker's chosen name would have carried, without the dialog.
+                let format = if ext == "xml" { wordcraft_engine::cmd::file::FORMAT_FLAT_OPC } else { crate::print_page::EXPORT_WORD_2003 };
+                self.run("file.saveAs", json!({"path": name, "format": format, "copy": true}))
+            } else {
+                // An export is a copy: the document keeps its own file and changes (#6131).
+                self.run("file.saveAs", json!({"path": name, "copy": true}))
+            };
+            match &r {
+                Ok(_) => {
+                    self.clear_export_error();
+                    self.status(crate::i18n::fmt(tl!("Exported {path}"), &[("path", &interface_path(&name))]));
+                }
+                Err(e) => {
+                    self.fail_export(e.clone());
+                }
+            }
+            return;
+        }
         let req = self.export_request(ext);
         // A refusal or failure is reported by `finish_pick` itself (Export page and status bar).
         let _ = self.ask_file(req, AfterPick::Export { ext: ext.to_string() });
